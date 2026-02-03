@@ -1,0 +1,6 @@
+exclude bazel
+exclude rg
+prune runs
+prune .bazelcode
+prune review
+prune workspace

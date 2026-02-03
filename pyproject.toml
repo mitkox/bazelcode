@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bazelcode"
+version = "0.1.0"
+description = "Agentic coding harness for Bazel repositories (OpenAI-compatible API)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.scripts]
+bazelcode = "bazelcode.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["bazelcode"]
+
+[tool.setuptools.package-data]
+bazelcode = ["bundled_skills/*.md"]
