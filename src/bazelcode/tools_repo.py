@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 
 from bazelcode.util import ProtocolError, ensure_within
@@ -69,32 +71,82 @@ class RepoTools:
         self, pattern: str, path_glob: str = "**/*", max_hits: int = 50
     ) -> dict:
         rg = _which("rg")
-        if not rg:
-            raise ProtocolError(
-                "`rg` not found in PATH (required for search_repo in MVP)."
-            )
         if max_hits < 1:
             return {"hits": []}
-        argv = [
-            rg,
-            "-n",
-            "--no-heading",
-            "--color",
-            "never",
-            "--glob",
-            path_glob,
-            pattern,
-            str(self.workspace_dir),
-        ]
-        proc = subprocess.run(argv, text=True, capture_output=True, check=False)
-        out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-        hits = out_lines[:max_hits]
+        if rg:
+            argv = [
+                rg,
+                "-n",
+                "--no-heading",
+                "--color",
+                "never",
+                "--glob",
+                path_glob,
+                pattern,
+                str(self.workspace_dir),
+            ]
+            proc = subprocess.run(argv, text=True, capture_output=True, check=False)
+            out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+            hits = out_lines[:max_hits]
+            return {
+                "argv": argv,
+                "exit_code": proc.returncode,
+                "hits": hits,
+                "truncated": len(out_lines) > max_hits,
+                "stderr": (proc.stderr or "").strip()[:2000],
+            }
+
+        # Fallback: slow, stdlib-only regex search (kept bounded to avoid scanning gigantic repos).
+        try:
+            rx = re.compile(pattern)
+        except re.error as e:
+            raise ProtocolError(f"Invalid regex pattern: {e}") from e
+
+        hits: list[str] = []
+        files_scanned = 0
+        files_skipped = 0
+        max_files = 2000
+        max_file_bytes = 1_000_000
+
+        for p in self.workspace_dir.rglob("*"):
+            if files_scanned >= max_files or len(hits) >= max_hits:
+                break
+            if not p.is_file():
+                continue
+            rel = p.relative_to(self.workspace_dir).as_posix()
+            if path_glob and not fnmatch(rel, path_glob):
+                continue
+            try:
+                if p.stat().st_size > max_file_bytes:
+                    files_skipped += 1
+                    continue
+            except OSError:
+                files_skipped += 1
+                continue
+            try:
+                with p.open("r", encoding="utf-8", errors="replace") as f:
+                    for i, line in enumerate(f, start=1):
+                        if rx.search(line):
+                            hits.append(f"{rel}:{i}:{line.rstrip()}")
+                            if len(hits) >= max_hits:
+                                break
+            except OSError:
+                files_skipped += 1
+                continue
+            files_scanned += 1
+
         return {
-            "argv": argv,
-            "exit_code": proc.returncode,
+            "argv": None,
+            "exit_code": 0,
             "hits": hits,
-            "truncated": len(out_lines) > max_hits,
-            "stderr": (proc.stderr or "").strip()[:2000],
+            "truncated": len(hits) >= max_hits or files_scanned >= max_files,
+            "stderr": "`rg` not found; used slow fallback search (bounded).",
+            "fallback_meta": {
+                "files_scanned": files_scanned,
+                "files_skipped": files_skipped,
+                "max_files": max_files,
+                "max_file_bytes": max_file_bytes,
+            },
         }
 
     def git_status(self) -> dict:

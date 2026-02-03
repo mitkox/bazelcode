@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ class SkillLoader:
 
     def load_skill(self, name: str) -> Skill | None:
         """Load a skill from a markdown file."""
+        validate_skill_name(name)
         if name in self._skills:
             return self._skills[name]
 
@@ -52,7 +54,10 @@ class SkillLoader:
             else:
                 return None
 
-        content = skill_path.read_text(encoding="utf-8")
+        try:
+            content = skill_path.read_text(encoding="utf-8")
+        except OSError as e:
+            raise RuntimeError(f"Failed to read skill file: {skill_path}: {e}") from e
         skill = self._parse_skill(name, content)
         self._skills[name] = skill
         return skill
@@ -186,3 +191,25 @@ def detect_repo_profile(workspace_dir: Path) -> str:
         return "default"
 
     return "default"
+
+
+_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def validate_skill_name(name: str) -> str:
+    """Validate a skill name.
+
+    Security: skill names are used to construct file paths like `<skills_dir>/<name>.md`.
+    Disallow path separators and traversal.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("Skill name must be a non-empty string.")
+    if "/" in name or "\\" in name:
+        raise ValueError("Skill name must not contain path separators.")
+    if name in (".", "..") or ".." in name:
+        raise ValueError("Skill name must not contain '..'.")
+    if not _SKILL_NAME_RE.fullmatch(name):
+        raise ValueError(
+            "Invalid skill name. Use letters/numbers plus optional '_' or '-' (e.g., 'bazel', 'dotnet')."
+        )
+    return name

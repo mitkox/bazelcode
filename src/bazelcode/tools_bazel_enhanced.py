@@ -29,8 +29,16 @@ class EnhancedBazelTools(BaseBazelTools):
             file_path: Optional file path to query rdeps for (alternative to target)
         """
         if file_path:
-            # Find targets that depend on a specific file
-            expr = f'rdeps(//..., "{file_path}")'
+            # Compute rdeps via "owners" that mention the file in common attributes.
+            # Note: Bazel query rdeps() operates on targets, not files.
+            owners = (
+                f'attr("srcs", "{file_path}", //...)'
+                f" union "
+                f'attr("hdrs", "{file_path}", //...)'
+                f" union "
+                f'attr("data", "{file_path}", //...)'
+            )
+            expr = f"rdeps(//..., ({owners}))"
         elif target:
             expr = f"rdeps(//..., {target})"
         else:
@@ -52,29 +60,9 @@ class EnhancedBazelTools(BaseBazelTools):
         Uses git status to find modified files, then queries Bazel for affected targets.
         This is the recommended approach for selective testing in large repos.
         """
-        # Get modified files from git
-        git_proc = subprocess.run(
-            ["git", "status", "--porcelain=v1"],
-            cwd=str(self.workspace_dir),
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-
-        if git_proc.returncode != 0:
-            return {
-                "error": f"git status failed: {git_proc.stderr}",
-                "affected_targets": [],
-            }
-
-        modified_files = []
-        for line in git_proc.stdout.splitlines():
-            if len(line) >= 3:
-                status = line[:2]
-                file_path = line[3:].strip()
-                # Check if file matches filter (Added, Modified)
-                if any(c in status for c in git_diff_filter):
-                    modified_files.append(file_path)
+        modified_files = self._git_modified_files(git_diff_filter)
+        if modified_files is None:
+            return {"error": "git command failed.", "affected_targets": []}
 
         if not modified_files:
             return {
@@ -90,8 +78,18 @@ class EnhancedBazelTools(BaseBazelTools):
 
         for i in range(0, len(modified_files), batch_size):
             batch = modified_files[i : i + batch_size]
-            # Create union of rdeps for each file in batch
-            union_parts = [f'rdeps(//..., "{f}")' for f in batch]
+            # Create union of rdeps for each file in batch via "owners".
+            def owners_expr(file_path: str) -> str:
+                owners = (
+                    f'attr("srcs", "{file_path}", //...)'
+                    f" union "
+                    f'attr("hdrs", "{file_path}", //...)'
+                    f" union "
+                    f'attr("data", "{file_path}", //...)'
+                )
+                return f"rdeps(//..., ({owners}))"
+
+            union_parts = [owners_expr(f) for f in batch]
             expr = (
                 " union ".join(union_parts) if len(union_parts) > 1 else union_parts[0]
             )
@@ -100,20 +98,19 @@ class EnhancedBazelTools(BaseBazelTools):
                 self.bazel,
                 f"--output_base={self.output_base}",
                 "query",
+                *BAZEL_PROFILES["fast"]["common"],
                 "--noshow_progress",
                 expr,
             ]
             result = self._run(argv, f"bazel-affected-{i}")
 
-            if result.get("invocation", {}).get("exit_code") == 0:
-                # Parse output from log tail
-                log_tail = result.get("log_tail", "")
-                targets = [
-                    line.strip()
-                    for line in log_tail.splitlines()
-                    if line.strip() and not line.startswith("@")
-                ]
-                all_targets.update(targets)
+            inv = result.get("invocation", {})
+            if inv.get("exit_code") == 0 and isinstance(inv.get("log_path"), str):
+                log_path = Path(inv["log_path"])
+                labels, _truncated = self._extract_bazel_labels(
+                    log_path, max_labels=5000
+                )
+                all_targets.update(labels)
 
         return {
             "modified_files": modified_files,
@@ -303,6 +300,68 @@ class EnhancedBazelTools(BaseBazelTools):
             recs.append("Workspace has issues - run bazel build //... to see errors")
 
         return recs
+
+    def _git_modified_files(self, git_diff_filter: str) -> list[str] | None:
+        files: set[str] = set()
+
+        def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["git", *argv],
+                cwd=str(self.workspace_dir),
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+        # Unstaged + staged changes.
+        for argv in (
+            ["diff", "--name-only", f"--diff-filter={git_diff_filter}"],
+            ["diff", "--cached", "--name-only", f"--diff-filter={git_diff_filter}"],
+        ):
+            proc = run(argv)
+            if proc.returncode != 0:
+                return None
+            for line in proc.stdout.splitlines():
+                p = line.strip()
+                if p:
+                    files.add(p)
+
+        # Untracked files count as "A" for most use-cases.
+        if "A" in git_diff_filter:
+            proc = run(["ls-files", "--others", "--exclude-standard"])
+            if proc.returncode != 0:
+                return None
+            for line in proc.stdout.splitlines():
+                p = line.strip()
+                if p:
+                    files.add(p)
+
+        return sorted(files)
+
+    def _extract_bazel_labels(
+        self, log_path: Path, *, max_labels: int
+    ) -> tuple[list[str], bool]:
+        """Extract Bazel labels from a bazel log file."""
+        labels: list[str] = []
+        truncated = False
+
+        try:
+            with log_path.open("r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    s = line.strip()
+                    if not s:
+                        continue
+                    if s.startswith("INFO:") or s.startswith("WARNING:"):
+                        continue
+                    if s.startswith("//") or s.startswith("@"):
+                        labels.append(s)
+                        if len(labels) >= max_labels:
+                            truncated = True
+                            break
+        except OSError:
+            return ([], False)
+
+        return (labels, truncated)
 
 
 # Tool registry for enhanced capabilities

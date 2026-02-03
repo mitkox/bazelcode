@@ -6,8 +6,9 @@ import shutil
 import sys
 from pathlib import Path
 
+from bazelcode import __version__ as pkg_version
 from bazelcode.orchestrator import OrchestratorConfig, run_task
-from bazelcode.skills import SkillLoader, detect_repo_profile
+from bazelcode.skills import SkillLoader, detect_repo_profile, validate_skill_name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,6 +16,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="bazelcode",
         description="bazelcode - Agentic coding harness for Bazel repositories (OpenAI-compatible API)",
     )
+    parser.add_argument("--version", action="version", version=pkg_version)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run", help="Run a single agent task")
@@ -115,12 +117,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "info":
         loader = SkillLoader(skills_dir=skills_dir)
         available_skills = loader.list_available_skills()
-        print(f"bazelcode info")
+        print("bazelcode info")
         print(f"  workspace: {workspace_dir}")
         print(f"  available skills: {', '.join(available_skills) or 'none'}")
 
         profile = detect_repo_profile(workspace_dir)
         print(f"  detected profile: {profile}")
+
+        print(f"  python: {sys.version.split()[0]}")
+        print(f"  platform: {sys.platform}")
 
         # Check Bazel
         bazel = shutil.which("bazel") or shutil.which("bazelisk")
@@ -137,6 +142,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "run":
+        skills = args.skills
+        if skills:
+            try:
+                skills = [validate_skill_name(s) for s in skills]
+            except ValueError as e:
+                print(f"bazelcode: {e}", file=sys.stderr)
+                return 2
+
         bazel_exe = args.bazel
         if bazel_exe is None:
             bazel_exe = os.environ.get("BAZEL")
@@ -171,7 +184,8 @@ def main(argv: list[str] | None = None) -> int:
             profile=args.profile,
             allow_wide_tests=args.allow_wide_tests,
             verbose=args.verbose,
-            skills=args.skills,
+            skills=skills,
+            skills_dir=skills_dir,
             repo_profile=args.repo_profile,
             workflow=args.workflow,
         )
