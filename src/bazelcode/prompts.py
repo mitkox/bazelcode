@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from bazelcode.skills import SkillLoader, detect_repo_profile, BAZEL_SKILL_PROFILES
+from pathlib import Path
+
+from bazelcode.skills import BAZEL_SKILL_PROFILES, SkillLoader, detect_repo_profile
 
 
 def system_prompt(
-    agent_style: str, skills: list[str] | None = None, repo_profile: str | None = None
+    agent_style: str,
+    skills: list[str] | None = None,
+    repo_profile: str | None = None,
+    skills_dir: Path | None = None,
 ) -> str:
     """Generate system prompt with skill awareness.
 
@@ -14,6 +19,7 @@ def system_prompt(
         agent_style: The style of agent (opencode, claude_code, etc.)
         skills: List of skill names to load (e.g., ["bazel", "dotnet"])
         repo_profile: Pre-detected repo profile (gigantic_repo, dotnet, default)
+        skills_dir: Optional directory containing `<skill>.md` files
     """
     # Auto-detect repo profile if not provided
     if repo_profile is None:
@@ -27,7 +33,7 @@ def system_prompt(
     # Build skill context
     skill_context = ""
     if skills:
-        loader = SkillLoader()
+        loader = SkillLoader(skills_dir=skills_dir)
         skill_context = loader.get_skill_context(skills)
 
     # Base prompt

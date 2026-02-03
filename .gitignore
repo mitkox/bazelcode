@@ -1,26 +1,14 @@
-# Run artifacts
-/runs/
-/.bazelcode/
-/workspace/
-
-# Local notes
-/review/
-
-# Bundled binaries (optional; prefer system installs)
-/bazel
-/rg
-
-# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
-.ruff_cache/
 .mypy_cache/
-.venv/
-venv/
-ENV/
+.ruff_cache/
 
-# Editors / OS
-.DS_Store
-.idea/
-.vscode/
+dist/
+build/
+
+/.bazelcode/
+/.venv/
+.venv/
+

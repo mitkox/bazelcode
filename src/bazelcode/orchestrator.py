@@ -14,7 +14,6 @@ from bazelcode.prompts import (
     get_workflow_prompt,
     detect_repo_profile,
 )
-from bazelcode.skills import SkillLoader
 from bazelcode.tools_bazel import BazelTools
 from bazelcode.tools_bazel_enhanced import EnhancedBazelTools
 from bazelcode.tools_repo import RepoTools
@@ -40,6 +39,7 @@ class OrchestratorConfig:
     allow_wide_tests: bool
     verbose: bool
     skills: list[str] | None = None
+    skills_dir: Path | None = None
     repo_profile: str | None = None
     workflow: str | None = None
 
@@ -104,7 +104,10 @@ def run_task(cfg: OrchestratorConfig) -> None:
 
     # Build system prompt with skill awareness
     base_prompt = system_prompt(
-        agent_style(cfg.agent), skills=skills, repo_profile=repo_profile
+        agent_style(cfg.agent),
+        skills=skills,
+        repo_profile=repo_profile,
+        skills_dir=cfg.skills_dir,
     )
     if cfg.workflow:
         workflow_addition = get_workflow_prompt(cfg.workflow)

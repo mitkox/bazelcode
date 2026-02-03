@@ -43,6 +43,7 @@ python3 run.py run --workspace-dir /path/to/your/repo --task "Fix the logging bu
 ```bash
 python3 -m pip install .
 bazelcode --help
+python3 -m bazelcode --help
 ```
 
 ## LLM configuration
